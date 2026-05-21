@@ -293,3 +293,45 @@ def test_current_tab_meta_returns_not_attached_when_no_target_id():
     assert result == {"error": "not_attached"}
     # No CDP call should have been issued.
     assert d.cdp.calls == []
+
+
+def test_attach_first_page_prefers_unattached_real_page():
+    """A stale attached page can have a debugger session that no longer
+    responds to Runtime.evaluate. Startup should prefer an unattached real page
+    when one is available."""
+    class _AttachProbeCDP(_FakeCDP):
+        async def send_raw(self, method, params=None, session_id=None):
+            self.calls.append((method, params, session_id))
+            if method == "Target.getTargets":
+                return {"targetInfos": [
+                    {
+                        "targetId": "stale-attached",
+                        "type": "page",
+                        "url": "https://example.com/stale",
+                        "attached": True,
+                    },
+                    {
+                        "targetId": "fresh-page",
+                        "type": "page",
+                        "url": "https://example.com/fresh",
+                        "attached": False,
+                    },
+                ]}
+            if method == "Target.attachToTarget":
+                return {"sessionId": f"session:{params['targetId']}"}
+            return {}
+
+    d = daemon.Daemon()
+    d.cdp = _AttachProbeCDP()
+
+    selected = asyncio.run(d.attach_first_page())
+
+    assert selected["targetId"] == "fresh-page"
+    assert d.target_id == "fresh-page"
+    assert d.session == "session:fresh-page"
+    attach_calls = [
+        params["targetId"]
+        for (method, params, _sid) in d.cdp.calls
+        if method == "Target.attachToTarget"
+    ]
+    assert attach_calls == ["fresh-page"]

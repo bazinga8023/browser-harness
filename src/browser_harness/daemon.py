@@ -179,6 +179,11 @@ def is_real_page(t):
     return t["type"] == "page" and not t.get("url", "").startswith(INTERNAL)
 
 
+def page_attach_priority(t):
+    """Prefer pages that are not already attached to another debugger session."""
+    return 1 if t.get("attached") else 0
+
+
 class Daemon:
     def __init__(self):
         self.cdp = None
@@ -191,7 +196,7 @@ class Daemon:
     async def attach_first_page(self):
         """Attach to a real page (or any page). Sets self.session. Returns attached target or None."""
         targets = (await self.cdp.send_raw("Target.getTargets"))["targetInfos"]
-        pages = [t for t in targets if is_real_page(t)]
+        pages = sorted((t for t in targets if is_real_page(t)), key=page_attach_priority)
         if not pages:
             # No real pages — create one instead of attaching to omnibox popup
             tid = (await self.cdp.send_raw("Target.createTarget", {"url": "about:blank"}))["targetId"]
